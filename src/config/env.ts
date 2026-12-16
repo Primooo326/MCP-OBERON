@@ -70,9 +70,26 @@ const envSchema = z.object({
     FUNCT_ID_GPS: z.string().trim().default('68483d789596d9d122f7222a'),
     FUNCT_ID_VEHICULO: z.string().trim().default('68192b4aa8179b37f7eff226'),
     FUNCT_ID_SENSOR: z.string().trim().default('68192cc7a8179b37f7f004e6'),
+    PUBLIC_BASE_URL: z
+        .string()
+        .trim()
+        .optional()
+        .default('')
+        .transform((val) => val.replace(/\/+$/, '')),
+    OAUTH_SECRET: z.string().trim().optional().default(''),
+    OAUTH_ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(300).max(86400).default(82800),
 });
 
 export type AppConfig = z.infer<typeof envSchema>;
+
+export function resolvePublicBaseUrl(config: AppConfig): string {
+    if (config.PUBLIC_BASE_URL) {
+        return config.PUBLIC_BASE_URL;
+    }
+    return config.NODE_ENV === 'production'
+        ? 'https://mcp.oberon360.com'
+        : `http://localhost:${config.PORT}`;
+}
 
 function normalizeEnvAlias(raw: string): OberonEnvName | null {
     const normalized = raw.trim().toLowerCase();

@@ -33,6 +33,7 @@ export function createMcpRouter(options: McpRouterOptions): McpRouterHandle {
                 repositoryId: authReq.repositoryId,
                 apiBaseUrl: authReq.apiBaseUrl,
                 oberonEnv: authReq.oberonEnv,
+                oauthScopes: authReq.oauthScopes,
             });
             const transport = new StreamableHTTPServerTransport({
                 sessionIdGenerator: undefined,
@@ -135,6 +136,7 @@ export function createMcpRouter(options: McpRouterOptions): McpRouterHandle {
                     repositoryId: authReq.repositoryId,
                     apiBaseUrl: authReq.apiBaseUrl,
                     oberonEnv: authReq.oberonEnv,
+                    oauthScopes: authReq.oauthScopes,
                 });
 
                 transport = new StreamableHTTPServerTransport({

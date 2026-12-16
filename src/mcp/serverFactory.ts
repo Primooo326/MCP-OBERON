@@ -6,6 +6,7 @@ import { ExcelExporter } from '../storage/excelExporter.js';
 import { LUNA_SYSTEM_INSTRUCTIONS } from './instructions.js';
 import { registerAllPrompts } from './prompts/index.js';
 import { registerAllResources } from './resources/index.js';
+import { setServerScopes } from './toolHelpers.js';
 import { createOberonServices, registerAllTools } from './tools/index.js';
 
 export interface McpServerContext {
@@ -13,6 +14,7 @@ export interface McpServerContext {
     repositoryId?: string;
     apiBaseUrl?: string;
     oberonEnv?: string;
+    oauthScopes?: string[];
 }
 
 export interface ServerFactoryDeps {
@@ -61,6 +63,7 @@ export function createServerFactory(deps: ServerFactoryDeps): OberonServerFactor
             excelExporter,
             targetApiBaseUrl
         );
+        setServerScopes(server, ctx.oauthScopes);
         registerAllTools(server, services);
         registerAllResources(server, services);
         registerAllPrompts(server);

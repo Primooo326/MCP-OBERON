@@ -1,12 +1,15 @@
+import { mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js';
 import cors from 'cors';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import {
     InvalidOberonEnvError,
     resolveOberonEnvironment,
+    resolvePublicBaseUrl,
     type AppConfig,
 } from '../config/env.js';
 import type { AuthValidator } from '../http/authValidator.js';
 import type { OberonServerFactory } from '../mcp/serverFactory.js';
+import { OBERON_OAUTH_SCOPES, OberonOAuthProvider } from '../oauth/oberonOAuthProvider.js';
 import type { BlobStorageService } from '../storage/blobStorage.js';
 import { createMcpRouter, type McpRouterHandle } from './mcpRouter.js';
 
@@ -15,6 +18,8 @@ export interface AuthenticatedRequest extends Request {
     repositoryId?: string;
     oberonEnv?: string;
     apiBaseUrl?: string;
+    hasExplicitOberonEnv?: boolean;
+    oauthScopes?: string[];
 }
 
 export interface CreateAppDeps {
@@ -27,6 +32,7 @@ export interface CreateAppDeps {
 export interface AppInstance {
     app: Express;
     mcpHandle: McpRouterHandle;
+    oauthProvider: OberonOAuthProvider;
 }
 
 function parseOriginHosts(origins: string[]): Set<string> {
@@ -51,7 +57,7 @@ function isLocalHostname(hostname: string): boolean {
 }
 
 /**
- * Extrae el token JWT desde Authorization: Bearer <token> o fallback x-api-key.
+ * Extrae el token JWT/OAuth desde Authorization: Bearer <token> o fallback x-api-key.
  */
 export function extractAuthToken(req: Request): string | null {
     const authHeader = req.headers.authorization;
@@ -71,17 +77,23 @@ export function extractAuthToken(req: Request): string | null {
 }
 
 /**
- * Construye la aplicación Express con probes (/health, /ready), protección DNS rebinding,
- * enrutamiento multi-ambiente (/mcp/qa, /mcp/prod, /mcp/dev o header x-oberon-env),
- * autenticación dual (Bearer / x-api-key) y router Streamable HTTP (/mcp).
+ * Construye la aplicación Express con probes (/health, /ready), OAuth 2.1 con pantalla de
+ * consentimiento Oberon 360 (/authorize, /token, /register, /oauth/decision, .well-known),
+ * protección DNS rebinding, enrutamiento multi-ambiente (/mcp/qa, /mcp/prod, /mcp/dev),
+ * autenticación dual (OAuth 2.1 / Bearer JWT directo / x-api-key) y router Streamable HTTP (/mcp).
  */
 export function createApp(deps: CreateAppDeps): AppInstance {
     const { config, authValidator, blobStorage, serverFactory } = deps;
     const app = express();
     const startedAt = Date.now();
     const allowedOriginHosts = parseOriginHosts(config.CORS_ALLOWED_ORIGINS);
+    const publicBaseUrl = resolvePublicBaseUrl(config);
+    const issuerUrl = new URL(publicBaseUrl);
+    const resourceServerUrl = new URL('/mcp', issuerUrl);
+    const oauthProvider = new OberonOAuthProvider(config);
 
-    app.set('trust proxy', true);
+    // Un único salto de proxy (Envoy ACA) evita falsos positivos de express-rate-limit
+    app.set('trust proxy', 1);
     app.use(express.json({ limit: '2mb' }));
 
     app.get('/health', (_req: Request, res: Response) => {
@@ -99,6 +111,8 @@ export function createApp(deps: CreateAppDeps): AppInstance {
             status: 'ready',
             apiBaseUrlConfigured: Boolean(config.API_BASE_URL),
             blobStorageConfigured: blobStorage.isConfigured(),
+            oauthEnabled: true,
+            authorizationEndpoint: new URL('/authorize', issuerUrl).href,
             defaultEnvironment: config.DEFAULT_OBERON_ENV ?? 'default',
             availableEnvironments: ['prod', 'qa', 'dev'],
             endpoints: {
@@ -109,6 +123,58 @@ export function createApp(deps: CreateAppDeps): AppInstance {
             },
         });
     });
+
+    // Rutas estándar MCP OAuth 2.1 + Protected Resource Metadata (RFC 9728 / RFC 8414 / RFC 7591)
+    const disableRateLimitInTest = config.NODE_ENV === 'test' ? { rateLimit: false as const } : {};
+    app.use(
+        mcpAuthRouter({
+            provider: oauthProvider,
+            issuerUrl,
+            baseUrl: issuerUrl,
+            resourceServerUrl,
+            scopesSupported: [...OBERON_OAUTH_SCOPES],
+            resourceName: 'Oberon 360 MCP Server',
+            serviceDocumentationUrl: issuerUrl,
+            clientRegistrationOptions: {
+                clientIdGeneration: false,
+                ...disableRateLimitInTest,
+            },
+            authorizationOptions: disableRateLimitInTest,
+            tokenOptions: disableRateLimitInTest,
+            revocationOptions: disableRateLimitInTest,
+        })
+    );
+
+    // Metadata RFC 9728 adicional para clientes que consulten /.well-known/oauth-protected-resource
+    // en raíz o con sufijo de ambiente (/mcp/qa, /mcp/prod, /mcp/dev)
+    const buildPrm = (resourcePath: string) => ({
+        resource: new URL(resourcePath, issuerUrl).href,
+        authorization_servers: [issuerUrl.href],
+        scopes_supported: [...OBERON_OAUTH_SCOPES],
+        resource_name: 'Oberon 360 MCP Server',
+    });
+
+    app.get('/.well-known/oauth-protected-resource', (_req: Request, res: Response) => {
+        res.status(200).json(buildPrm('/mcp'));
+    });
+
+    for (const envName of ['qa', 'prod', 'dev'] as const) {
+        app.get(
+            `/.well-known/oauth-protected-resource/mcp/${envName}`,
+            (_req: Request, res: Response) => {
+                res.status(200).json(buildPrm(`/mcp/${envName}`));
+            }
+        );
+    }
+
+    // Endpoint receptor del formulario de login & consentimiento Oberon 360
+    app.post(
+        '/oauth/decision',
+        express.urlencoded({ extended: false }),
+        (req: Request, res: Response) => {
+            void oauthProvider.handleDecision(req, res);
+        }
+    );
 
     const isOriginAllowed = (originHeader: string | undefined, req: Request): boolean => {
         if (!originHeader) {
@@ -183,13 +249,15 @@ export function createApp(deps: CreateAppDeps): AppInstance {
 
         const envHeader = req.headers['x-oberon-env'];
         const rawEnv =
-            pathSegment || (typeof envHeader === 'string' && envHeader.trim() ? envHeader.trim() : undefined);
+            pathSegment ||
+            (typeof envHeader === 'string' && envHeader.trim() ? envHeader.trim() : undefined);
 
         try {
             const resolved = resolveOberonEnvironment(config, rawEnv);
             const authReq = req as AuthenticatedRequest;
             authReq.oberonEnv = resolved.env;
             authReq.apiBaseUrl = resolved.apiBaseUrl;
+            authReq.hasExplicitOberonEnv = Boolean(rawEnv);
             res.setHeader('X-Oberon-Env', resolved.env);
             next();
         } catch (err) {
@@ -204,33 +272,77 @@ export function createApp(deps: CreateAppDeps): AppInstance {
         }
     });
 
-    // Autenticación dual + extracción de x-repository-id
+    const sendUnauthorized = (req: Request, res: Response, errorMsg: string) => {
+        const prmPath = req.path.replace(/^\/+|\/+$/g, '');
+        const resourceSuffix = prmPath ? `/mcp/${prmPath}` : '/mcp';
+        const resourceMetadataUrl = new URL(
+            `/.well-known/oauth-protected-resource${resourceSuffix}`,
+            issuerUrl
+        ).href;
+        res.setHeader(
+            'WWW-Authenticate',
+            `Bearer resource_metadata="${resourceMetadataUrl}", scope="${OBERON_OAUTH_SCOPES.join(' ')}"`
+        );
+        res.status(401).json({ error: errorMsg });
+    };
+
+    // Autenticación OAuth 2.1 (obt_...), JWT directo Oberon o x-api-key + x-repository-id
     app.use('/mcp', async (req: Request, res: Response, next: NextFunction) => {
         if (req.method === 'OPTIONS') {
             next();
             return;
         }
 
-        const token = extractAuthToken(req);
-        if (!token) {
-            res.status(401).json({
-                error: 'Missing authentication token (Authorization: Bearer <token> or x-api-key)',
-            });
+        const rawToken = extractAuthToken(req);
+        if (!rawToken) {
+            sendUnauthorized(
+                req,
+                res,
+                'Missing authentication token (OAuth 2.1 Bearer, JWT directo o x-api-key)'
+            );
             return;
         }
 
         const authReq = req as AuthenticatedRequest;
-        const isValid = await authValidator.validate(token, authReq.apiBaseUrl);
-        if (!isValid) {
-            res.status(401).json({ error: 'Token inválido o expirado.' });
+        const repoHeader = req.headers['x-repository-id'];
+        const explicitRepo =
+            typeof repoHeader === 'string' && repoHeader.trim() ? repoHeader.trim() : undefined;
+
+        if (rawToken.startsWith('obt_')) {
+            const oauthPayload = oauthProvider.decodeOAuthAccessToken(rawToken);
+            if (!oauthPayload) {
+                sendUnauthorized(req, res, 'Token OAuth inválido o expirado.');
+                return;
+            }
+
+            if (!authReq.hasExplicitOberonEnv && oauthPayload.oberonEnv !== 'default') {
+                const envFromOAuth = resolveOberonEnvironment(config, oauthPayload.oberonEnv);
+                authReq.oberonEnv = envFromOAuth.env;
+                authReq.apiBaseUrl = envFromOAuth.apiBaseUrl;
+                res.setHeader('X-Oberon-Env', envFromOAuth.env);
+            }
+
+            const isValid = await authValidator.validate(oauthPayload.oberonJwt, authReq.apiBaseUrl);
+            if (!isValid) {
+                sendUnauthorized(req, res, 'La sesión de Oberon 360 expiró; vuelve a autenticarte.');
+                return;
+            }
+
+            authReq.token = oauthPayload.oberonJwt;
+            authReq.repositoryId = explicitRepo ?? oauthPayload.repositoryId;
+            authReq.oauthScopes = oauthPayload.scopes;
+            next();
             return;
         }
 
-        const repoHeader = req.headers['x-repository-id'];
-        authReq.token = token;
-        authReq.repositoryId =
-            typeof repoHeader === 'string' && repoHeader.trim() ? repoHeader.trim() : undefined;
+        const isValid = await authValidator.validate(rawToken, authReq.apiBaseUrl);
+        if (!isValid) {
+            sendUnauthorized(req, res, 'Token inválido o expirado.');
+            return;
+        }
 
+        authReq.token = rawToken;
+        authReq.repositoryId = explicitRepo;
         next();
     });
 
@@ -241,5 +353,5 @@ export function createApp(deps: CreateAppDeps): AppInstance {
 
     app.use('/mcp', mcpHandle.router);
 
-    return { app, mcpHandle };
+    return { app, mcpHandle, oauthProvider };
 }

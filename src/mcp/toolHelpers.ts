@@ -17,6 +17,34 @@ export interface OberonToolDefinition<
     annotations: ToolAnnotations;
 }
 
+const serverScopesMap = new WeakMap<McpServer, string[]>();
+
+const ADMIN_SCOPE_TOOLS = new Set([
+    'oberon_functionalities_create',
+    'oberon_functionalities_update',
+    'oberon_projects_create',
+    'oberon_projects_create_segment',
+    'oberon_clients_assign_module',
+    'oberon_roles_assign_module',
+    'oberon_roles_assign_permission',
+]);
+
+export function setServerScopes(server: McpServer, scopes?: string[]): void {
+    if (scopes && scopes.length > 0) {
+        serverScopesMap.set(server, scopes);
+    }
+}
+
+export function getRequiredScope(
+    toolName: string,
+    annotations: ToolAnnotations
+): 'oberon:read' | 'oberon:write' | 'oberon:admin' {
+    if (ADMIN_SCOPE_TOOLS.has(toolName)) {
+        return 'oberon:admin';
+    }
+    return annotations.readOnlyHint === true ? 'oberon:read' : 'oberon:write';
+}
+
 /**
  * Registra una herramienta MCP con server.registerTool, emitiendo structuredContent + content fallback,
  * Tool Annotations estándar, logging estructurado pino y notificaciones MCP seguras.
@@ -42,6 +70,38 @@ export function registerOberonTool<
         (async (args: unknown): Promise<CallToolResult> => {
             const logger = getLogger();
             const startedAt = Date.now();
+
+            const grantedScopes = serverScopesMap.get(server);
+            if (grantedScopes) {
+                const requiredScope = getRequiredScope(def.name, def.annotations);
+                if (!grantedScopes.includes(requiredScope)) {
+                    logger.warn(
+                        { tool: def.name, requiredScope, grantedScopes },
+                        `Permiso insuficiente para ejecutar ${def.name}`
+                    );
+                    return {
+                        isError: true,
+                        content: [
+                            {
+                                type: 'text',
+                                text: JSON.stringify(
+                                    {
+                                        type: 'error',
+                                        success: false,
+                                        code: 'insufficient_scope',
+                                        tool: def.name,
+                                        requiredScope,
+                                        grantedScopes,
+                                        message: `Tu sesión OAuth no tiene el permiso "${requiredScope}" requerido para ejecutar "${def.name}". Re-autoriza el plugin seleccionando ese permiso.`,
+                                    },
+                                    null,
+                                    2
+                                ),
+                            },
+                        ],
+                    };
+                }
+            }
 
             logger.info({ tool: def.name, status: 'started' }, `Iniciando tool ${def.name}`);
             void sendMcpLog(server, 'info', def.name, { status: 'started' });
