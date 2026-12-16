@@ -1,0 +1,147 @@
+trigger:
+  branches:
+    include:
+      - main
+      - master
+  paths:
+    exclude:
+      - README.md
+      - .gitignore
+      - '*.md'
+
+pr:
+  branches:
+    include:
+      - main
+      - master
+
+variables:
+  - name: dockerRegistryServiceConnection
+    value: 'oberon360RegistryContainer-v2'
+  - name: containerRegistry
+    value: 'oberonregistry.azurecr.io'
+  - name: dockerfilePath
+    value: 'Dockerfile'
+  - name: azureSubscriptionServiceConnection
+    value: 'Thomas_Pago'
+  - name: resourceGroupName
+    value: 'OBERON'
+  - name: subscriptionId
+    value: '7c5c1d0e-015f-43db-92ef-634538bc22d3'
+  - name: containerAppName
+    value: 'ca-back-mcp-oberon'
+  - name: imageRepository
+    value: 'back-mcp-oberon'
+  - name: secureFileName
+    value: '.envBack_MCP_PROD'
+  - name: nodeVersion
+    value: '24.x'
+
+stages:
+  - stage: CI
+    displayName: 'CI: Install, Typecheck, Test & Build'
+    jobs:
+      - job: ValidateCode
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - task: NodeTool@0
+            inputs:
+              versionSpec: $(nodeVersion)
+          - script: npm ci
+            displayName: 'Install Dependencies'
+          - script: npm run typecheck
+            displayName: 'TypeScript Check'
+          - script: npm test
+            displayName: 'Run Unit & Integration Tests'
+          - script: npm run build
+            displayName: 'Build Production Bundle'
+
+  - stage: BuildAndSecurity
+    displayName: 'Docker Build & Trivy Scan'
+    dependsOn: CI
+    condition: succeeded()
+    jobs:
+      - job: BuildAndScan
+        pool:
+          vmImage: 'ubuntu-latest'
+        steps:
+          - task: Docker@2
+            displayName: 'Build Docker Image'
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: 'build'
+              Dockerfile: $(dockerfilePath)
+              buildContext: '.'
+              tags: |
+                $(Build.BuildId)
+                latest
+          - script: |
+              docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+                -v $(Build.ArtifactStagingDirectory):/reports \
+                ghcr.io/aquasecurity/trivy:latest image --format sarif \
+                --output /reports/trivy-results.sarif \
+                $(containerRegistry)/$(imageRepository):$(Build.BuildId) || true
+            displayName: 'Scan Image with Trivy'
+            continueOnError: true
+          - task: PublishBuildArtifacts@1
+            condition: always()
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)/trivy-results.sarif'
+              ArtifactName: 'trivy-security-reports'
+              publishLocation: 'Container'
+          - task: Docker@2
+            displayName: 'Push Image to ACR'
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageRepository)
+              command: 'push'
+              tags: |
+                $(Build.BuildId)
+                latest
+
+  - stage: Deploy
+    displayName: 'Deploy to Production (ca-back-mcp-oberon)'
+    dependsOn: BuildAndSecurity
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    jobs:
+      - deployment: DeployBackend
+        pool:
+          vmImage: 'ubuntu-latest'
+        environment: 'production'
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: DownloadSecureFile@1
+                  name: envFile
+                  inputs:
+                    secureFile: '$(secureFileName)'
+                - task: AzureCLI@2
+                  displayName: 'Update Container App Revision & Secrets'
+                  inputs:
+                    azureSubscription: $(azureSubscriptionServiceConnection)
+                    scriptType: 'bash'
+                    scriptLocation: 'inlineScript'
+                    inlineScript: |
+                      set -e
+                      ENV_ARGS=("NODE_OPTIONS=--max-old-space-size=384")
+                      while IFS= read -r line || [ -n "$line" ]; do
+                        trimmed=$(echo "$line" | sed -e 's/\r//g' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+                        if [[ -n "$trimmed" && ! "$trimmed" =~ ^# ]]; then
+                          ENV_ARGS+=("$trimmed")
+                        fi
+                      done < "$(envFile.secureFilePath)"
+
+                      az containerapp update \
+                        --name "$(containerAppName)" \
+                        --resource-group "$(resourceGroupName)" \
+                        --image "$(containerRegistry)/$(imageRepository):$(Build.BuildId)" \
+                        --set-env-vars "${ENV_ARGS[@]}"
+
+                      az containerapp show \
+                        --name $(containerAppName) \
+                        --resource-group $(resourceGroupName) \
+                        --query "properties.provisioningState" -o tsv

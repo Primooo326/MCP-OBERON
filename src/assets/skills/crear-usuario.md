@@ -1,70 +1,45 @@
 # Skill: Crear Usuario en Oberon 360
 
-Guía paso a paso para crear un nuevo usuario en el sistema Oberon 360.
+Guía paso a paso para crear un nuevo usuario en el ecosistema Oberon 360 usando las herramientas MCP actuales.
 
 ## Flujo del Skill
 
 ### Paso 1: Obtener Roles Disponibles
 
-Antes de crear un usuario, debes conocer los roles existentes para asignar uno.
+Antes de crear un usuario, debes conocer los roles disponibles para asignar `rolId`.
 
-Usa la herramienta `Obtener_Roles` para listar los roles disponibles. Puedes filtrar por nombre si el usuario ya tiene uno en mente.
+1. Llama a `oberon_roles_list` (puedes filtrar por `terminoBusqueda` o por `clientId`).
+2. Presenta al usuario los roles obtenidos con su `id` / `_id`, `name` y `label`, y confirma cuál desea asignar.
 
-**Consulta sugerida a la API:**
-```
-GET /core/roles?take=100&page=1&order=ASC
-```
+### Paso 2: Obtener Sedes / Ubicaciones Autorizadas
 
-### Paso 2: Seleccionar un Rol
+El usuario requiere al menos una ubicación (`locations`) asignada.
 
-Presenta al usuario los roles obtenidos y pídele que elija uno. Cada rol tiene:
-- `_id`: Identificador único
-- `name`: Nombre del rol
-- `label`: Etiqueta visible
+1. Si el usuario no conoce los IDs de las ubicaciones, llama a `oberon_clients_locations` (o `oberon_locations_allowed`) para listar clientes y sus sedes disponibles.
+2. Confirma con el usuario los IDs de ubicación (`locationId`) a asignar.
 
-Confirma con el usuario cuál desea asignar antes de continuar.
+### Paso 3: Solicitar y Validar Datos del Usuario
 
-### Paso 3: Solicitar Datos del Usuario
+Solicita al usuario los datos requeridos:
 
-Una vez seleccionado el rol `rolId`, solicita al usuario los siguientes campos obligatorios:
+| Campo | Requerido | Descripción | Ejemplo |
+| :--- | :--- | :--- | :--- |
+| `name` | Sí | Nombre completo del usuario | `"Juan Pérez García"` |
+| `username` | Sí | Nombre de usuario único para login (sin espacios) | `"juan.perez"` |
+| `email` | Sí | Correo electrónico válido | `"juan@ejemplo.com"` |
+| `rolId` | Sí | ID numérico del rol seleccionado en Paso 1 | `2` |
+| `locations` | Sí | Lista de IDs de ubicaciones a asignar | `["loc_id_1"]` |
+| `numeroIdentificacion` | Opcional / Recomendado | Documento de identidad | `"1234567890"` |
+| `cellphone` | Opcional | Número celular con código de país sin `+` | `"573001234567"` |
+| `observations` | Opcional | Observaciones del usuario | `"Usuario operativo"` |
 
-| Campo | Descripción | Ejemplo |
-|-------|-------------|---------|
-| `name` | Nombre completo del usuario | "Juan Pérez García" |
-| `username` | Nombre de usuario único para login | "juan.perez" |
-| `email` | Correo electrónico | "juan@ejemplo.com" |
-| `cellphone` | Número de celular | "573001234567" |
-| `numeroIdentificacion` | Número de identificación | "1234567890" |
-| `locations` | IDs de ubicaciones a asignar | ["loc_id_1", "loc_id_2"] |
+Antes de crear, llama a `oberon_users_check_exists` con `username` para confirmar que no esté ocupado.
 
-### Paso 4: Crear el Usuario
+### Paso 4: Confirmar y Crear el Usuario
 
-Ejecuta `Crear_Usuario` con todos los datos recolectados.
+Presenta un resumen de los datos al usuario y, tras su confirmación, ejecuta `oberon_users_create`.
 
-**Campos para la herramienta:**
-- `rolId`: ID del rol seleccionado en Paso 2
-- `name`: Nombre completo
-- `username`: Nombre de usuario
-- `email`: Correo electrónico
-- `cellphone`: Celular (con código de país, sin `+`)
-- `numeroIdentificacion`: Documento de identidad
-- `locations`: Array de IDs de ubicación
+### Paso 5: Manejo de Respuesta
 
-### Paso 5: Confirmación
-
-Si la creación es exitosa, informa al usuario con los datos del nuevo usuario creado.
-Si ocurre un error, muestra el mensaje de error y sugiere posibles soluciones:
-- El `username` ya existe: solicitar uno diferente
-- El `email` ya está registrado: verificar con el usuario
-- Campos obligatorios faltantes: revisar los datos ingresados
-
-## Casos Especiales
-
-### Ubicaciones
-Si el usuario no sabe qué ubicaciones asignar, usa `Obtener_Clientes` para listar los clientes disponibles y sus ubicaciones.
-Las ubicaciones se asignan como un array de strings con los IDs de ubicación.
-
-### Validaciones
-- `email`: Debe tener formato de correo válido
-- `cellphone`: Incluir código de país sin `+` (ej: 57300...)
-- `username`: Sin espacios, único en el sistema
+- Si `success: true`, muestra los datos confirmados del usuario creado.
+- Si ocurre error (ej. `username` o `email` duplicado, `rolId` o `locations` inválidos), explica el motivo y solicita la corrección específica.

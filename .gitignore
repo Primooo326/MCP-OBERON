@@ -1,6 +1,10 @@
-build/*
-node_modules/*
+node_modules/
+build/
+coverage/
+downloads/
 .env
+.env.*
+!.env.example
 tools_activity.txt
-downloads/*
+*.log
 *.xlsx

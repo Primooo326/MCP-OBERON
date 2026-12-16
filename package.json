@@ -1,30 +1,37 @@
 {
-  "name": "mcp",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "keywords": [],
-  "author": "",
+  "name": "mcp-oberon",
+  "version": "2.0.0",
+  "description": "Servidor MCP (Model Context Protocol) Streamable HTTP para el ecosistema Oberon 360",
+  "main": "build/index.js",
+  "keywords": [
+    "mcp",
+    "oberon360",
+    "streamable-http"
+  ],
+  "author": "TSI - Oberon 360",
   "license": "ISC",
   "type": "module",
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "build": "tsc && node -e \"require('fs').cpSync('src/assets', 'build/assets', {recursive: true})\"",
-    "inspect:oberon": "npx @modelcontextprotocol/inspector node build/oberon.js",
-    "inspect:weather": "npx @modelcontextprotocol/inspector node build/weather.js",
-    "inspect": "npx @modelcontextprotocol/inspector http://localhost:3001/mcp",
-    "inspect:stdio": "npx @modelcontextprotocol/inspector  node build/stdio.js",
     "start": "node build/index.js",
     "dev": "nodemon",
-    "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest"
+    "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest",
+    "test:coverage": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --coverage",
+    "inspect": "npx @modelcontextprotocol/inspector http://localhost:3001/mcp"
   },
   "files": [
     "build"
   ],
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.17.4",
+    "@azure/storage-blob": "^12.26.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "axios": "^1.11.0",
+    "cors": "^2.8.5",
     "dotenv": "^17.2.2",
     "exceljs": "^4.4.0",
+    "express": "^5.1.0",
+    "pino": "^9.6.0",
     "zod": "^3.25.76"
   },
   "devDependencies": {
@@ -33,11 +40,11 @@
     "@types/express": "^5.0.3",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.3.0",
-    "cors": "^2.8.5",
+    "@types/supertest": "^6.0.3",
     "cross-env": "^10.1.0",
-    "express": "^5.1.0",
     "jest": "^30.2.0",
     "nodemon": "^3.1.10",
+    "supertest": "^7.1.4",
     "ts-jest": "^29.4.6",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.2"

@@ -1,12 +1,10 @@
 services:
   app-mcp:
     build: .
-    image: mi-proyecto-mcp-nodejs
-    container_name: mcp_nodejs_app
+    image: mcp-oberon:local
+    container_name: mcp_oberon_app
     ports:
       - "3001:3001"
-    volumes:
-      - ./downloads:/usr/src/app/build/downloads
     env_file:
       - .env
     restart: unless-stopped
