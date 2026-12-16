@@ -2,6 +2,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+    FUNCTIONALITY_BUILDER_SPEC,
+    VALID_PARAM_TYPES,
+} from '../../services/functionalityBuilder.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,12 +40,14 @@ const FUNCTIONALITIES_SCHEMA = {
                 {
                     name: 'moduleType',
                     type: 'EModuleType',
-                    description: '1: Parametrizacion, 2: Gestion, 3: Autorizacion, 4: PowerBI, 5: Dashboard.',
+                    description:
+                        '1: Parametrizacion, 2: Gestion, 3: Autorizacion, 4: PowerBI, 5: Dashboard, 6: Integracion.',
                 },
                 {
                     name: 'structureLocation',
                     type: 'string',
-                    description: 'Nombre de la colección MongoDB donde se almacenan los registros.',
+                    description:
+                        'Ruta estructural "<projectId>/<segmentId>/<functionalityId>". La colección física en MongoDB usa el "_id" de la funcionalidad.',
                 },
                 { name: 'description', type: 'string', description: 'Descripción funcional del módulo.' },
                 {
@@ -74,8 +80,7 @@ const FUNCTIONALITIES_SCHEMA = {
                 {
                     name: 'tipo',
                     type: 'string',
-                    description:
-                        'Tipo de campo: text, number, date, date-time, time, checkbox, desplegable-automatico, join, module, users, ubicacion_address, file.',
+                    description: `Tipo de campo real en Front_360 (${VALID_PARAM_TYPES.join(', ')}).`,
                 },
                 { name: 'obligatorio', type: 'boolean', description: 'Indica si el campo es requerido.' },
                 {
@@ -134,6 +139,26 @@ export function registerContextResources(server: McpServer): void {
                     uri: uri.href,
                     mimeType: 'application/json',
                     text: JSON.stringify(FUNCTIONALITIES_SCHEMA, null, 2),
+                },
+            ],
+        })
+    );
+
+    server.registerResource(
+        'oberon_functionality_builder_spec',
+        'oberon://context/functionality-builder-spec',
+        {
+            title: 'Especificación del Constructor de Funcionalidades',
+            description:
+                'Catálogo completo de los 21 tipos reales de IParametro, reglas por tipo, FormLayout de 12 columnas, systemColumns y flujo de publicación en menú/roles.',
+            mimeType: 'application/json',
+        },
+        async (uri) => ({
+            contents: [
+                {
+                    uri: uri.href,
+                    mimeType: 'application/json',
+                    text: JSON.stringify(FUNCTIONALITY_BUILDER_SPEC, null, 2),
                 },
             ],
         })

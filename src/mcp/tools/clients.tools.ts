@@ -4,6 +4,7 @@ import type { ClientsService } from '../../services/clients.service.js';
 import {
     detailOutputShape,
     listOutputShape,
+    mutationOutputShape,
     paginationInputShape,
     repositoryIdShape,
 } from '../schemas.js';
@@ -80,5 +81,30 @@ export function registerClientsTools(server: McpServer, service: ClientsService)
             },
         },
         async (args) => service.listClientLocations(args)
+    );
+
+    registerOberonTool(
+        server,
+        {
+            name: 'oberon_clients_assign_module',
+            title: 'Habilitar Módulo para Cliente',
+            description:
+                'Asigna/habilita un módulo SQL (moduleId) para la operación de un cliente (POST /core/clients/createModuleClient). Retorna moduleProjectClientId para asignarlo luego a roles.',
+            inputSchema: {
+                clientId: z.string().min(1).describe('ID del cliente.'),
+                moduleId: z
+                    .union([z.number(), z.string()])
+                    .describe('ID numérico SQL (moduleId) retornado al crear la funcionalidad.'),
+                ...repositoryIdShape,
+            },
+            outputSchema: mutationOutputShape,
+            annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false,
+            },
+        },
+        async (args) => service.assignModuleToClient(args)
     );
 }

@@ -73,4 +73,64 @@ export class RolesService {
             meta: response?.meta ?? {},
         };
     }
+
+    async assignModuleToRole(params: {
+        moduleProjectClientId: number | string;
+        roleId: number | string;
+        permissionsByRol?: Array<{ permissionModuleId: number; moduleRoleId?: number }>;
+        repositoryId?: string;
+    }) {
+        const numericModuleProjectClientId = Number(params.moduleProjectClientId);
+        const numericRoleId = Number(params.roleId);
+        if (!Number.isFinite(numericModuleProjectClientId) || !Number.isFinite(numericRoleId)) {
+            throw new Error('moduleProjectClientId y roleId deben ser numéricos.');
+        }
+
+        const body: Record<string, unknown> = {
+            moduleProjectClientId: numericModuleProjectClientId,
+            roleId: numericRoleId,
+            ...(params.permissionsByRol ? { permissionsByRol: params.permissionsByRol } : {}),
+        };
+
+        const response = await this.client.post('/core/roles/createModuleRol', body, {
+            repositoryId: params.repositoryId,
+        });
+        const created = response?.data ?? response ?? null;
+
+        return {
+            type: 'create' as const,
+            success: true,
+            data: created,
+            message: `Módulo-cliente ${numericModuleProjectClientId} asignado al rol ${numericRoleId}.`,
+        };
+    }
+
+    async assignPermissionToRole(params: {
+        moduleRoleId: number | string;
+        permissionModuleId: number | string;
+        repositoryId?: string;
+    }) {
+        const numericModuleRoleId = Number(params.moduleRoleId);
+        const numericPermissionId = Number(params.permissionModuleId);
+        if (!Number.isFinite(numericModuleRoleId) || !Number.isFinite(numericPermissionId)) {
+            throw new Error('moduleRoleId y permissionModuleId deben ser numéricos.');
+        }
+
+        const response = await this.client.post(
+            '/core/roles/createPermissionByRol',
+            {
+                moduleRoleId: numericModuleRoleId,
+                permissionModuleId: numericPermissionId,
+            },
+            { repositoryId: params.repositoryId }
+        );
+        const created = response?.data ?? response ?? null;
+
+        return {
+            type: 'create' as const,
+            success: true,
+            data: created,
+            message: `Permiso ${numericPermissionId} asignado a moduleRoleId ${numericModuleRoleId}.`,
+        };
+    }
 }

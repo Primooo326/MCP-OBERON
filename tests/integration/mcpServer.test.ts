@@ -33,6 +33,20 @@ describe('MCP Server Integration (InMemoryTransport)', () => {
                     },
                 };
             }
+            if (url === '/core/projects/findAllProject') {
+                return {
+                    data: {
+                        data: [{ id: 12, name: 'Tracking', label: 'Tracking' }],
+                    },
+                };
+            }
+            if (url === '/core/projects/findAllSegments/12') {
+                return {
+                    data: {
+                        data: [{ id: 100, name: 'Operacion' }],
+                    },
+                };
+            }
             if (url === '/functionalities/admin/func_1') {
                 return {
                     data: {
@@ -116,7 +130,7 @@ describe('MCP Server Integration (InMemoryTransport)', () => {
 
     it('lista tools en snake_case con annotations y outputSchema', async () => {
         const res = await client.listTools();
-        expect(res.tools.length).toBe(31);
+        expect(res.tools.length).toBe(41);
 
         const usersList = res.tools.find((t) => t.name === 'oberon_users_list');
         expect(usersList).toBeDefined();
@@ -181,8 +195,20 @@ describe('MCP Server Integration (InMemoryTransport)', () => {
         const resources = await client.listResources();
         const uris = resources.resources.map((r) => r.uri);
         expect(uris).toContain('oberon://context/ecosystem');
+        expect(uris).toContain('oberon://context/functionality-builder-spec');
         expect(uris).toContain('oberon://guides/advanced-filters');
         expect(uris).toContain('oberon://skills/crear-usuario');
+        expect(uris).toContain('oberon://skills/crear-funcionalidad');
+
+        const specRes = await client.readResource({
+            uri: 'oberon://context/functionality-builder-spec',
+        });
+        expect((specRes.contents[0] as any).text).toContain('desplegable-automatico');
+
+        const skillCreateRes = await client.readResource({
+            uri: 'oberon://skills/crear-funcionalidad',
+        });
+        expect((skillCreateRes.contents[0] as any).text).toContain('dryRun: true');
 
         const guide = await client.readResource({ uri: 'oberon://guides/advanced-filters' });
         expect((guide.contents[0] as any).text).toContain('oberon_records_search');
@@ -198,6 +224,7 @@ describe('MCP Server Integration (InMemoryTransport)', () => {
                 'create_user_workflow',
                 'query_functionality_records',
                 'analyze_project_architecture',
+                'create_functionality_workflow',
             ])
         );
 
@@ -206,5 +233,36 @@ describe('MCP Server Integration (InMemoryTransport)', () => {
             arguments: { proyecto: 'tracking' },
         });
         expect((promptRes.messages[0].content as any).text).toContain('oberon_project_context');
+    });
+
+    it('ejecuta oberon_functionalities_create en modo dryRun sin disparar POST /functionalities/admin', async () => {
+        const res = await client.callTool({
+            name: 'oberon_functionalities_create',
+            arguments: {
+                name: 'Checklists Flota',
+                description: 'Registro preoperacional diario de flota operativa',
+                proyecto: 'Tracking',
+                segmento: 'Operacion',
+                inputs: [
+                    { titulo: 'Placa', tipo: 'text', obligatorio: true },
+                    { titulo: 'Estado', tipo: 'desplegable-personalizado', opciones: ['OK', 'Falla'] },
+                ],
+                dryRun: true,
+            },
+        });
+
+        expect(res.isError).toBeFalsy();
+        const structured = res.structuredContent as any;
+        expect(structured.type).toBe('create');
+        expect(structured.success).toBe(true);
+        expect(structured.data.dryRun).toBe(true);
+        expect(structured.data.payload.structureLocation).toBe('12/100/Checklists Flota');
+        expect(structured.data.payload.parametros).toHaveLength(2);
+        expect(structured.data.payload.layout.sections).toHaveLength(1);
+        expect(mockPost).not.toHaveBeenCalledWith(
+            '/functionalities/admin',
+            expect.anything(),
+            expect.anything()
+        );
     });
 });

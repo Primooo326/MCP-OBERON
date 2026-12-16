@@ -5,6 +5,7 @@ import type { ProjectContextService } from '../../services/projectContext.servic
 import type { ProjectsService } from '../../services/projects.service.js';
 import {
     listOutputShape,
+    mutationOutputShape,
     paginationInputShape,
     projectContextOutputShape,
     repositoryIdShape,
@@ -23,7 +24,7 @@ export function registerProjectsTools(
             name: 'oberon_project_context',
             title: 'Obtener Contexto y Grafo de Proyecto',
             description:
-                'Obtiene el contexto operativo, segmentos, módulos y mapa relacional (nodos y aristas) de un proyecto de Oberon 360 o hace deep-dive de un módulo específico.',
+                'Obtiene el contexto operativo profundo de un proyecto de Oberon 360: paginación completa de módulos, segmentos, grafo relacional, máquina de estados (moduleStates/stateTransitions), automatizaciones/alertas (tokens redactados), conteo opcional de registros y matriz opcional de roles.',
             inputSchema: {
                 proyecto: z
                     .string()
@@ -33,6 +34,20 @@ export function registerProjectsTools(
                     .string()
                     .optional()
                     .describe('Nombre opcional del módulo específico para analizar en detalle.'),
+                incluirConteoRegistros: z
+                    .boolean()
+                    .optional()
+                    .default(false)
+                    .describe(
+                        'Si true, consulta /functionalities/admin/:id/associated-records para mostrar volumen real de registros por módulo.'
+                    ),
+                incluirPermisos: z
+                    .boolean()
+                    .optional()
+                    .default(false)
+                    .describe(
+                        'Si true, consulta /core/roles/findModulesClients para incluir matriz de módulos y permisos autorizados.'
+                    ),
                 ...repositoryIdShape,
             },
             outputSchema: projectContextOutputShape,
@@ -50,7 +65,7 @@ export function registerProjectsTools(
                 data,
                 meta: {
                     instructions:
-                        'Presenta un resumen de negocio, segmentos/fases operativas, flujo de dependencias y un diagrama Mermaid (flowchart TD) basado en modules y edges.',
+                        'Presenta un resumen de negocio, segmentos/fases operativas, flujo de dependencias, estados/transiciones y automatizaciones activas (si existen), matriz de permisos (si incluirPermisos=true) y un diagrama Mermaid (flowchart TD) basado en modules y edges.',
                 },
             };
         }
@@ -128,5 +143,79 @@ export function registerProjectsTools(
         },
         async ({ repositoryId }) =>
             functionalitiesService.getAllowedLocations(repositoryId)
+    );
+
+    registerOberonTool(
+        server,
+        {
+            name: 'oberon_projects_types',
+            title: 'Listar Tipos de Proyecto',
+            description:
+                'Obtiene el catálogo de tipos de proyecto disponibles (Web, Móvil, etc.) desde /core/projects/projectsTypes.',
+            inputSchema: {
+                ...repositoryIdShape,
+            },
+            outputSchema: listOutputShape,
+            annotations: {
+                readOnlyHint: true,
+                destructiveHint: false,
+                idempotentHint: true,
+                openWorldHint: false,
+            },
+        },
+        async ({ repositoryId }) => projectsService.listProjectTypes(repositoryId)
+    );
+
+    registerOberonTool(
+        server,
+        {
+            name: 'oberon_projects_create',
+            title: 'Crear Proyecto',
+            description:
+                'Crea un nuevo proyecto en Oberon 360 (POST /core/projects). Solicita confirmación previa del usuario.',
+            inputSchema: {
+                name: z.string().min(2).describe('Nombre del proyecto.'),
+                projectTypeId: z
+                    .string()
+                    .optional()
+                    .describe('UUID del tipo de proyecto (obtenido con oberon_projects_types).'),
+                description: z.string().optional(),
+                logo: z.string().optional(),
+                ...repositoryIdShape,
+            },
+            outputSchema: mutationOutputShape,
+            annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false,
+            },
+        },
+        async (args) => projectsService.createProject(args)
+    );
+
+    registerOberonTool(
+        server,
+        {
+            name: 'oberon_projects_create_segment',
+            title: 'Crear Segmento de Proyecto',
+            description:
+                'Agrega un nuevo segmento o categoría operativa dentro de un proyecto existente (POST /core/projects/createSegment).',
+            inputSchema: {
+                projectId: z.union([z.number(), z.string()]).describe('ID numérico del proyecto.'),
+                name: z.string().min(2).describe('Nombre del segmento.'),
+                icon: z.string().optional(),
+                path: z.string().optional(),
+                ...repositoryIdShape,
+            },
+            outputSchema: mutationOutputShape,
+            annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false,
+            },
+        },
+        async (args) => projectsService.createSegment(args)
     );
 }

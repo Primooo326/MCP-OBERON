@@ -4,6 +4,7 @@ import type { RolesService } from '../../services/roles.service.js';
 import {
     detailOutputShape,
     listOutputShape,
+    mutationOutputShape,
     paginationInputShape,
     repositoryIdShape,
 } from '../schemas.js';
@@ -77,5 +78,65 @@ export function registerRolesTools(server: McpServer, service: RolesService): vo
             },
         },
         async (args) => service.listModulesClients(args)
+    );
+
+    registerOberonTool(
+        server,
+        {
+            name: 'oberon_roles_assign_module',
+            title: 'Vincular Módulo a Rol',
+            description:
+                'Asigna un módulo habilitado para cliente (moduleProjectClientId) a un rol (POST /core/roles/createModuleRol), con permisos opcionales (permissionsByRol).',
+            inputSchema: {
+                moduleProjectClientId: z
+                    .union([z.number(), z.string()])
+                    .describe('ID de la relación módulo-cliente (retornado por oberon_clients_assign_module).'),
+                roleId: z.union([z.number(), z.string()]).describe('ID del rol.'),
+                permissionsByRol: z
+                    .array(
+                        z.object({
+                            permissionModuleId: z.number(),
+                            moduleRoleId: z.number().optional(),
+                        })
+                    )
+                    .optional(),
+                ...repositoryIdShape,
+            },
+            outputSchema: mutationOutputShape,
+            annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false,
+            },
+        },
+        async (args) => service.assignModuleToRole(args)
+    );
+
+    registerOberonTool(
+        server,
+        {
+            name: 'oberon_roles_assign_permission',
+            title: 'Asignar Permiso Granular a Rol',
+            description:
+                'Otorga un permiso granular (lectura, creación, edición, eliminación, etc.) a una relación módulo-rol (POST /core/roles/createPermissionByRol).',
+            inputSchema: {
+                moduleRoleId: z
+                    .union([z.number(), z.string()])
+                    .describe('ID de la relación módulo-rol.'),
+                permissionModuleId: z
+                    .union([z.number(), z.string()])
+                    .describe('ID del permiso obtenido con oberon_permissions_list.'),
+                ...repositoryIdShape,
+            },
+            outputSchema: mutationOutputShape,
+            annotations: {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false,
+            },
+        },
+        async (args) => service.assignPermissionToRole(args)
     );
 }

@@ -8,6 +8,14 @@ import {
     translateRecordPayloadKeys,
     type FunctionalityParamDef,
 } from './filterTranslator.js';
+import {
+    buildCreateFunctionalityPayload,
+    mergeUpdateFunctionalityPayload,
+    normalizeParamType,
+    type CreateFunctionalitySpec,
+    type FieldInputSpec,
+    type UpdateFunctionalityPatch,
+} from './functionalityBuilder.js';
 
 export interface PaginationParams {
     cantidad?: number;
@@ -419,6 +427,330 @@ export class FunctionalitiesService {
             data,
             count: Array.isArray(data) ? data.length : 0,
             meta: {},
+        };
+    }
+
+    async getAssociatedRecords(idFuncionalidad: string, repositoryId?: string) {
+        const response = await this.client.get(
+            `/functionalities/admin/${idFuncionalidad}/associated-records`,
+            { repositoryId }
+        );
+        const data = response?.data ?? response ?? null;
+        return {
+            type: 'detail' as const,
+            data,
+            meta: { idFuncionalidad, found: Boolean(data) },
+        };
+    }
+
+    async generateDescription(params: {
+        target: 'module' | 'column' | 'project';
+        details: Record<string, unknown>;
+        currentDescription?: string;
+        repositoryId?: string;
+    }) {
+        const response = await this.client.post(
+            '/functionalities/admin/ai/generate-description',
+            {
+                target: params.target,
+                details: params.details,
+                ...(params.currentDescription
+                    ? { currentDescription: params.currentDescription }
+                    : {}),
+            },
+            { repositoryId: params.repositoryId }
+        );
+        const data = response?.data ?? response ?? null;
+        return {
+            type: 'detail' as const,
+            data,
+            meta: { target: params.target, found: Boolean(data) },
+        };
+    }
+
+    private async enrichRelationInputs(
+        inputs: FieldInputSpec[] | undefined,
+        repositoryId?: string
+    ): Promise<void> {
+        if (!inputs || inputs.length === 0) return;
+
+        for (const field of inputs) {
+            const normalizedTipo = normalizeParamType(field.tipo);
+            if (normalizedTipo !== 'desplegable-automatico') continue;
+
+            const targetId = String(field.selectedModule ?? '').trim();
+            if (!targetId) {
+                throw new Error(
+                    `El campo "${field.titulo}" (desplegable-automatico) requiere "selectedModule".`
+                );
+            }
+
+            const targetFunc = await this.getFunctionalityById(targetId, repositoryId);
+            if (!targetFunc) {
+                throw new Error(
+                    `El módulo destino "${targetId}" referenciado por "${field.titulo}" no existe en Oberon 360.`
+                );
+            }
+
+            if (!field.viewConfig?.labelKey) {
+                const targetParams: Array<Record<string, any>> = Array.isArray(targetFunc.parametros)
+                    ? targetFunc.parametros
+                    : [];
+                const preferred =
+                    targetParams.find((p) => p?.tipo === 'text' || p?.tipo === 'number') ??
+                    targetParams[0];
+                if (preferred?.columnId) {
+                    field.viewConfig = {
+                        tableKeys: field.viewConfig?.tableKeys ?? [String(preferred.columnId)],
+                        labelKey: String(preferred.columnId),
+                        cardConfig: field.viewConfig?.cardConfig ?? '',
+                    };
+                }
+            }
+        }
+    }
+
+    private async resolveProjectAndSegment(params: {
+        proyecto?: string;
+        projectId?: string | number;
+        segmento?: string;
+        segmentId?: string | number;
+        repositoryId?: string;
+    }) {
+        const projectsResp = await this.client.get('/core/projects/findAllProject', {
+            repositoryId: params.repositoryId,
+        });
+        const projects: any[] = Array.isArray(projectsResp?.data) ? projectsResp.data : [];
+
+        const pIdQuery = params.projectId !== undefined ? String(params.projectId).trim() : '';
+        const pNameQuery = params.proyecto ? params.proyecto.trim().toLowerCase() : '';
+
+        const matchedProject =
+            (pIdQuery
+                ? projects.find((p) => String(p?.id ?? '') === pIdQuery)
+                : undefined) ??
+            (pNameQuery
+                ? projects.find(
+                      (p) =>
+                          String(p?.name ?? p?.label ?? '')
+                              .trim()
+                              .toLowerCase() === pNameQuery
+                  ) ??
+                  projects.find((p) =>
+                      `${p?.name ?? ''} ${p?.label ?? ''}`.toLowerCase().includes(pNameQuery)
+                  )
+                : undefined);
+
+        if (!matchedProject) {
+            const avail = projects
+                .slice(0, 15)
+                .map((p) => `${p.id}: ${p.name || p.label}`)
+                .join(', ');
+            throw new Error(
+                `No se encontró el proyecto solicitado (projectId="${pIdQuery}", proyecto="${params.proyecto ?? ''}"). Proyectos disponibles: [${avail}]`
+            );
+        }
+
+        const segResp = await this.client.get(
+            `/core/projects/findAllSegments/${matchedProject.id}`,
+            { repositoryId: params.repositoryId }
+        );
+        const segments: any[] = Array.isArray(segResp?.data) ? segResp.data : [];
+
+        const sIdQuery = params.segmentId !== undefined ? String(params.segmentId).trim() : '';
+        const sNameQuery = params.segmento ? params.segmento.trim().toLowerCase() : '';
+
+        const matchedSegment =
+            (sIdQuery
+                ? segments.find((s) => String(s?.id ?? '') === sIdQuery)
+                : undefined) ??
+            (sNameQuery
+                ? segments.find(
+                      (s) =>
+                          String(s?.name ?? s?.label ?? '')
+                              .trim()
+                              .toLowerCase() === sNameQuery
+                  ) ??
+                  segments.find((s) =>
+                      `${s?.name ?? ''} ${s?.label ?? ''}`.toLowerCase().includes(sNameQuery)
+                  )
+                : undefined);
+
+        if (!matchedSegment) {
+            const availSegs = segments
+                .slice(0, 15)
+                .map((s) => `${s.id}: ${s.name || s.label}`)
+                .join(', ');
+            throw new Error(
+                `No se encontró el segmento en el proyecto "${matchedProject.name}" (segmentId="${sIdQuery}", segmento="${params.segmento ?? ''}"). Segmentos disponibles: [${availSegs}]`
+            );
+        }
+
+        return {
+            project: {
+                id: matchedProject.id,
+                name: String(matchedProject.name ?? matchedProject.label),
+            },
+            segment: {
+                id: matchedSegment.id,
+                name: String(matchedSegment.name ?? matchedSegment.label),
+            },
+        };
+    }
+
+    async createFunctionality(
+        params: CreateFunctionalitySpec & {
+            proyecto?: string;
+            projectId?: string | number;
+            segmento?: string;
+            segmentId?: string | number;
+            dryRun?: boolean;
+            repositoryId?: string;
+        }
+    ) {
+        const { project, segment } = await this.resolveProjectAndSegment({
+            proyecto: params.proyecto,
+            projectId: params.projectId,
+            segmento: params.segmento,
+            segmentId: params.segmentId,
+            repositoryId: params.repositoryId,
+        });
+
+        const inputsCopy: FieldInputSpec[] = structuredClone(params.inputs ?? []);
+        await this.enrichRelationInputs(inputsCopy, params.repositoryId);
+
+        const payload = buildCreateFunctionalityPayload(
+            { ...params, inputs: inputsCopy },
+            project,
+            segment
+        );
+
+        const summary = {
+            name: payload.name,
+            project,
+            segment,
+            location: payload.location,
+            structureLocation: payload.structureLocation,
+            moduleType: payload.moduleType,
+            available: payload.available,
+            fieldsCount: Array.isArray(payload.parametros) ? payload.parametros.length : 0,
+            fields: (payload.parametros as Array<Record<string, any>>).map((p) => ({
+                columnId: p.columnId,
+                titulo: p.titulo,
+                tipo: p.tipo,
+                obligatorio: p.obligatorio,
+            })),
+        };
+
+        if (params.dryRun) {
+            return {
+                type: 'create' as const,
+                success: true,
+                data: {
+                    dryRun: true,
+                    summary,
+                    payload,
+                },
+                message:
+                    'Dry-run completado: payload validado sin crear nada en Back_360. Confirma con el usuario y vuelve a ejecutar con dryRun: false.',
+            };
+        }
+
+        const response = await this.client.post('/functionalities/admin', payload, {
+            repositoryId: params.repositoryId,
+        });
+        const created = response?.data ?? response;
+
+        return {
+            type: 'create' as const,
+            success: true,
+            data: {
+                dryRun: false,
+                createdId: created?._id ?? created?.id ?? null,
+                moduleId: created?.moduleId ?? null,
+                structureLocation: created?.structureLocation ?? payload.structureLocation,
+                location: created?.location ?? payload.location,
+                functionality: created,
+                nextSteps: [
+                    'Para hacer visible este módulo en el menú de un cliente/rol ejecuta oberon_clients_assign_module y luego oberon_roles_assign_module.',
+                ],
+            },
+            message: `Funcionalidad "${payload.name}" creada exitosamente en ${payload.location}.`,
+        };
+    }
+
+    async updateFunctionality(
+        params: UpdateFunctionalityPatch & {
+            idFuncionalidad: string;
+            dryRun?: boolean;
+            repositoryId?: string;
+        }
+    ) {
+        const existing = await this.getFunctionalityById(
+            params.idFuncionalidad,
+            params.repositoryId
+        );
+        if (!existing) {
+            throw new Error(
+                `No se encontró la funcionalidad con ID "${params.idFuncionalidad}".`
+            );
+        }
+
+        const assocResp = await this.getAssociatedRecords(
+            params.idFuncionalidad,
+            params.repositoryId
+        );
+        const associatedRecords = Number((assocResp.data as any)?.associatedRecords ?? 0);
+
+        const patchCopy: UpdateFunctionalityPatch = structuredClone(params);
+        await this.enrichRelationInputs(patchCopy.agregarCampos, params.repositoryId);
+        if (patchCopy.actualizarCampos) {
+            const relUpdates = patchCopy.actualizarCampos.filter(
+                (f) => f.tipo && normalizeParamType(f.tipo) === 'desplegable-automatico' && f.selectedModule
+            ) as FieldInputSpec[];
+            await this.enrichRelationInputs(relUpdates, params.repositoryId);
+        }
+
+        const { payload, diffSummary } = mergeUpdateFunctionalityPayload(
+            existing,
+            patchCopy,
+            associatedRecords
+        );
+
+        if (params.dryRun) {
+            return {
+                type: 'update' as const,
+                success: true,
+                data: {
+                    dryRun: true,
+                    idFuncionalidad: params.idFuncionalidad,
+                    associatedRecords,
+                    diffSummary,
+                    payload,
+                },
+                message:
+                    'Dry-run de actualización completado sin modificar Back_360. Revisa diffSummary y confirma con dryRun: false.',
+            };
+        }
+
+        const response = await this.client.put(
+            `/functionalities/admin/${params.idFuncionalidad}`,
+            payload,
+            { repositoryId: params.repositoryId }
+        );
+        const updated = response?.data ?? response;
+
+        return {
+            type: 'update' as const,
+            success: true,
+            data: {
+                dryRun: false,
+                idFuncionalidad: params.idFuncionalidad,
+                associatedRecords,
+                diffSummary,
+                functionality: updated,
+            },
+            message: `Funcionalidad "${payload.name}" actualizada exitosamente.`,
         };
     }
 }

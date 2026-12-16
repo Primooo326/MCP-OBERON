@@ -69,4 +69,32 @@ export class ClientsService {
             meta: response?.meta ?? {},
         };
     }
+
+    async assignModuleToClient(params: {
+        clientId: string;
+        moduleId: number | string;
+        repositoryId?: string;
+    }) {
+        const numericModuleId = Number(params.moduleId);
+        if (!Number.isFinite(numericModuleId)) {
+            throw new Error(`moduleId debe ser numérico (recibido: "${params.moduleId}").`);
+        }
+
+        const response = await this.client.post(
+            '/core/clients/createModuleClient',
+            {
+                clientId: params.clientId,
+                moduleId: numericModuleId,
+            },
+            { repositoryId: params.repositoryId }
+        );
+        const created = response?.data ?? response ?? null;
+
+        return {
+            type: 'create' as const,
+            success: true,
+            data: created,
+            message: `Módulo ${numericModuleId} habilitado para el cliente ${params.clientId}.`,
+        };
+    }
 }

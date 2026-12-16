@@ -67,28 +67,85 @@ export function registerWorkflowPrompts(server: McpServer): void {
     server.registerPrompt(
         'analyze_project_architecture',
         {
-            title: 'Análisis de Arquitectura de Proyecto',
+            title: 'Análisis Profundo de Arquitectura de Proyecto',
             description:
-                'Analiza módulos, segmentos y grafo de dependencias de un proyecto de Oberon 360 con diagrama Mermaid.',
+                'Analiza módulos, segmentos, grafo de dependencias, máquinas de estados, automatizaciones, conteo de registros y matriz de roles de un proyecto de Oberon 360 con diagrama Mermaid.',
             argsSchema: {
                 proyecto: z.string().describe("Nombre del proyecto (ej. 'tracking', 'atm')."),
                 modulo: z
                     .string()
                     .optional()
                     .describe('Nombre opcional de un módulo específico para hacer deep-dive.'),
+                incluirConteoRegistros: z
+                    .boolean()
+                    .optional()
+                    .default(true)
+                    .describe('Consultar volumen real de registros asociados por módulo.'),
+                incluirPermisos: z
+                    .boolean()
+                    .optional()
+                    .default(false)
+                    .describe('Incluir matriz de módulos autorizados por cliente/rol.'),
             },
         },
-        ({ proyecto, modulo }) => ({
+        ({ proyecto, modulo, incluirConteoRegistros, incluirPermisos }) => ({
             messages: [
                 {
                     role: 'user',
                     content: {
                         type: 'text',
                         text: [
-                            `Analiza la arquitectura del proyecto "${proyecto}"${modulo ? ` con foco en el módulo "${modulo}"` : ''}.`,
-                            `1. Ejecuta \`oberon_project_context\` con proyecto="${proyecto}"${modulo ? ` y modulo="${modulo}"` : ''}.`,
-                            '2. Estructura la respuesta en: Resumen de negocio, Segmentos/fases operativas, Flujo de dependencias entre módulos y un diagrama `mermaid` (`flowchart TD`).',
+                            `Analiza a profundidad la arquitectura y reglas operativas del proyecto "${proyecto}"${modulo ? ` con foco en el módulo "${modulo}"` : ''}.`,
+                            `1. Ejecuta \`oberon_project_context\` con proyecto="${proyecto}", incluirConteoRegistros=${incluirConteoRegistros ?? true}, incluirPermisos=${incluirPermisos ?? false}${modulo ? ` y modulo="${modulo}"` : ''}.`,
+                            '2. Estructura la respuesta en:',
+                            '   - Resumen ejecutivo de negocio y segmentos operativos',
+                            '   - Módulos activos (tipo, volumen de registros, campos clave y jerarquía padre/hijo)',
+                            '   - Flujo de dependencias y relaciones entre módulos',
+                            '   - Máquinas de estado (moduleStates / stateTransitions) y automatizaciones/alertas activas',
+                            '   - Diagrama `mermaid` (`flowchart TD`) usando los módulos y aristas devueltos.',
                         ].join('\n'),
+                    },
+                },
+            ],
+        })
+    );
+
+    server.registerPrompt(
+        'create_functionality_workflow',
+        {
+            title: 'Constructor Guiado de Funcionalidad',
+            description:
+                'Orquesta el diseño, validación dryRun, creación segura y publicación opcional en menú/roles de una funcionalidad dinámica en Oberon 360.',
+            argsSchema: {
+                nombre: z.string().describe('Nombre deseado para la nueva funcionalidad.'),
+                proyecto: z.string().describe('Proyecto destino donde vivirá el módulo.'),
+                segmento: z
+                    .string()
+                    .optional()
+                    .describe('Segmento destino dentro del proyecto.'),
+                requisitos: z
+                    .string()
+                    .optional()
+                    .describe('Lista de campos/inputs, relaciones o reglas solicitadas por el usuario.'),
+            },
+        },
+        ({ nombre, proyecto, segmento, requisitos }) => ({
+            messages: [
+                {
+                    role: 'user',
+                    content: {
+                        type: 'text',
+                        text: [
+                            `Quiero crear la funcionalidad "${nombre}" en el proyecto "${proyecto}"${segmento ? `, segmento "${segmento}"` : ''}.`,
+                            requisitos ? `Requisitos funcionales e inputs: ${requisitos}` : '',
+                            'Sigue obligatoriamente este protocolo:',
+                            '1. Lee `oberon://skills/crear-funcionalidad` y `oberon://context/functionality-builder-spec`.',
+                            '2. Resuelve los IDs reales de proyecto/segmento (`oberon_projects_list`, `oberon_projects_segments`) y de módulos referenciados (`oberon_functionalities_find_by_name`) si hay campos relacionales.',
+                            '3. Ejecuta `oberon_functionalities_create` primero con `dryRun: true` y presenta al usuario un resumen claro del esquema, tipos y secciones de formulario.',
+                            '4. Solo tras confirmación explícita del usuario ejecuta con `dryRun: false`, verifica el resultado y pregunta si desea habilitarlo en menú/roles (`oberon_clients_assign_module` + `oberon_roles_assign_module`).',
+                        ]
+                            .filter(Boolean)
+                            .join('\n'),
                     },
                 },
             ],
