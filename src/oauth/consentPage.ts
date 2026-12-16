@@ -10,6 +10,13 @@ export interface ConsentPageOptions {
     errorMessage?: string;
 }
 
+export interface OobCodePageOptions {
+    clientName: string;
+    code: string;
+    oberonEnv: OberonEnvName | 'default';
+    scopes: string[];
+}
+
 function escapeHtml(raw: string): string {
     return raw
         .replace(/&/g, '&amp;')
@@ -37,45 +44,23 @@ const SCOPE_DESCRIPTIONS: Array<{ id: string; title: string; desc: string }> = [
     },
 ];
 
-export function renderConsentPage(opts: ConsentPageOptions): string {
-    const selectedSet = new Set(opts.selectedScopes.length > 0 ? opts.selectedScopes : ['oberon:read', 'oberon:write', 'oberon:admin']);
-    const normalizedEnv = opts.defaultEnv === 'default' ? 'qa' : opts.defaultEnv;
+const ENV_OPTIONS: Array<{ value: OberonEnvName; label: string }> = [
+    { value: 'qa', label: 'QA — api-qa.oberon360.com (Pruebas y diseño)' },
+    { value: 'prod', label: 'Producción — api.oberon360.com (Operación real)' },
+    { value: 'dev', label: 'Desarrollo — api.dev.oberon360.com' },
+];
 
-    const envOptions: Array<{ value: OberonEnvName; label: string }> = [
-        { value: 'qa', label: 'QA — api-qa.oberon360.com (Pruebas y diseño)' },
-        { value: 'prod', label: 'Producción — api.oberon360.com (Operación real)' },
-        { value: 'dev', label: 'Desarrollo — api.dev.oberon360.com' },
-    ];
+function formatEnvLabel(env: OberonEnvName | 'default'): string {
+    return ENV_OPTIONS.find((opt) => opt.value === env)?.label ?? 'Por defecto';
+}
 
-    const scopeCheckboxesHtml = SCOPE_DESCRIPTIONS.map((s) => {
-        const checked = selectedSet.has(s.id) ? 'checked' : '';
-        return `
-        <label class="scope-item">
-          <input type="checkbox" name="scopes" value="${escapeHtml(s.id)}" ${checked} />
-          <span class="scope-text">
-            <strong>${escapeHtml(s.title)}</strong>
-            <small>${escapeHtml(s.desc)}</small>
-          </span>
-        </label>`;
-    }).join('\n');
-
-    const envOptionsHtml = envOptions
-        .map((opt) => {
-            const selected = opt.value === normalizedEnv ? 'selected' : '';
-            return `<option value="${escapeHtml(opt.value)}" ${selected}>${escapeHtml(opt.label)}</option>`;
-        })
-        .join('\n');
-
-    const errorBannerHtml = opts.errorMessage
-        ? `<div class="alert-error" role="alert">${escapeHtml(opts.errorMessage)}</div>`
-        : '';
-
+function renderOberonCardPage(title: string, bodyHtml: string): string {
     return `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Autorizar Acceso — Oberon 360 MCP</title>
+  <title>${escapeHtml(title)}</title>
   <style>
     :root {
       --ob-navy: #003057;
@@ -169,6 +154,16 @@ export function renderConsentPage(opts: ConsentPageOptions): string {
       margin-bottom: 16px;
       font-weight: 500;
     }
+    .alert-success {
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      color: #065f46;
+      border-radius: 10px;
+      padding: 11px 14px;
+      font-size: 13px;
+      margin-bottom: 16px;
+      font-weight: 600;
+    }
     .field {
       margin-bottom: 14px;
     }
@@ -180,7 +175,8 @@ export function renderConsentPage(opts: ConsentPageOptions): string {
       margin-bottom: 5px;
     }
     .field input,
-    .field select {
+    .field select,
+    .field textarea {
       width: 100%;
       padding: 10px 12px;
       border: 1px solid var(--ob-border);
@@ -190,10 +186,33 @@ export function renderConsentPage(opts: ConsentPageOptions): string {
       background: #fff;
     }
     .field input:focus,
-    .field select:focus {
+    .field select:focus,
+    .field textarea:focus {
       outline: none;
       border-color: var(--ob-cyan);
       box-shadow: 0 0 0 3px rgba(0, 180, 216, 0.16);
+    }
+    .oob-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12.5px;
+      line-height: 1.45;
+      word-break: break-all;
+      resize: vertical;
+      background: #f8fafc !important;
+      user-select: all;
+    }
+    .meta-list {
+      margin: 0 0 14px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-size: 12.5px;
+      color: var(--ob-muted);
+      line-height: 1.5;
+    }
+    .meta-list strong {
+      color: var(--ob-navy);
     }
     .row-2 {
       display: grid;
@@ -290,6 +309,43 @@ export function renderConsentPage(opts: ConsentPageOptions): string {
       </div>
     </header>
     <div class="body">
+      ${bodyHtml}
+    </div>
+  </main>
+</body>
+</html>`;
+}
+
+export function renderConsentPage(opts: ConsentPageOptions): string {
+    const selectedSet = new Set(opts.selectedScopes.length > 0 ? opts.selectedScopes : ['oberon:read', 'oberon:write', 'oberon:admin']);
+    const normalizedEnv = opts.defaultEnv === 'default' ? 'qa' : opts.defaultEnv;
+
+    const scopeCheckboxesHtml = SCOPE_DESCRIPTIONS.map((s) => {
+        const checked = selectedSet.has(s.id) ? 'checked' : '';
+        return `
+        <label class="scope-item">
+          <input type="checkbox" name="scopes" value="${escapeHtml(s.id)}" ${checked} />
+          <span class="scope-text">
+            <strong>${escapeHtml(s.title)}</strong>
+            <small>${escapeHtml(s.desc)}</small>
+          </span>
+        </label>`;
+    }).join('\n');
+
+    const envOptionsHtml = ENV_OPTIONS
+        .map((opt) => {
+            const selected = opt.value === normalizedEnv ? 'selected' : '';
+            return `<option value="${escapeHtml(opt.value)}" ${selected}>${escapeHtml(opt.label)}</option>`;
+        })
+        .join('\n');
+
+    const errorBannerHtml = opts.errorMessage
+        ? `<div class="alert-error" role="alert">${escapeHtml(opts.errorMessage)}</div>`
+        : '';
+
+    return renderOberonCardPage(
+        'Autorizar Acceso — Oberon 360 MCP',
+        `
       <div class="client-banner">
         La aplicación <strong>${escapeHtml(opts.clientName)}</strong> solicita acceso autorizado a tus herramientas de <strong>Oberon 360 MCP</strong>.
       </div>
@@ -354,9 +410,28 @@ export function renderConsentPage(opts: ConsentPageOptions): string {
       </form>
       <p class="footer-note">
         Tus credenciales se validan directamente contra Back_360 y nunca se almacenan en texto plano.
-      </p>
-    </div>
-  </main>
-</body>
-</html>`;
+      </p>`
+    );
+}
+
+export function renderOobCodePage(opts: OobCodePageOptions): string {
+    const scopesText = opts.scopes.length > 0 ? opts.scopes.join(', ') : 'oberon:read';
+    return renderOberonCardPage(
+        'Código de Autorización — Oberon 360 MCP',
+        `
+      <div class="alert-success" role="status">
+        Autorización aprobada para <strong>${escapeHtml(opts.clientName)}</strong>.
+      </div>
+      <div class="meta-list">
+        <div><strong>Ambiente:</strong> ${escapeHtml(formatEnvLabel(opts.oberonEnv))}</div>
+        <div><strong>Permisos:</strong> ${escapeHtml(scopesText)}</div>
+      </div>
+      <div class="field">
+        <label for="oob-code">Código de autorización (copia y pégalo en el campo "Paste code" de tu cliente MCP)</label>
+        <textarea id="oob-code" class="oob-code" rows="4" readonly>${escapeHtml(opts.code)}</textarea>
+      </div>
+      <p class="footer-note">
+        Este código es de un solo uso y expira en 5 minutos. Después de pegarlo en tu cliente MCP puedes cerrar esta pestaña.
+      </p>`
+    );
 }

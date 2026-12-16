@@ -126,6 +126,9 @@ describe('OAuth 2.1 Stateless & Consent Flow', () => {
         });
         expect(authPageRes.status).toBe(200);
         expect(authPageRes.headers['content-type']).toContain('text/html');
+        expect(authPageRes.headers['content-security-policy']).toContain("default-src 'none'");
+        expect(authPageRes.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+        expect(authPageRes.headers['content-security-policy']).not.toContain('form-action');
         const match = authPageRes.text.match(/name="auth_req"\s+value="([^"]+)"/);
         expect(match).not.toBeNull();
         const authReqToken = match![1];
@@ -237,5 +240,93 @@ describe('OAuth 2.1 Stateless & Consent Flow', () => {
         const bodyText = writeCall.text;
         expect(bodyText).toContain('insufficient_scope');
         expect(bodyText).toContain('oberon:write');
+    });
+
+    it('soporta flujo OOB (urn:ietf:wg:oauth:2.0:oob) mostrando el código oba_... en pantalla para copiar/pegar', async () => {
+        const config = loadEnv({
+            API_BASE_URL: 'https://api.oberon360.com/api',
+            API_BASE_URL_PROD: 'https://api.oberon360.com/api',
+            API_BASE_URL_QA: 'https://api-qa.oberon360.com/api',
+            DEFAULT_OBERON_ENV: 'qa',
+            NODE_ENV: 'test',
+            PUBLIC_BASE_URL: 'https://mcp.oberon360.com',
+            OAUTH_SECRET: 'unit-test-oauth-secret-value',
+            MCP_TRANSPORT_MODE: 'stateless',
+        });
+
+        const authValidator = {
+            validate: jest.fn(async () => true),
+            invalidate: jest.fn(),
+            clear: jest.fn(),
+        } as unknown as AuthValidator;
+
+        const blobStorage: BlobStorageService = {
+            isConfigured: () => false,
+            uploadExcelBuffer: jest.fn() as any,
+        };
+
+        const serverFactory = createServerFactory({ config, blobStorage });
+        const { app } = createApp({
+            config,
+            authValidator,
+            blobStorage,
+            serverFactory,
+        });
+
+        const regRes = await request(app).post('/register').send({
+            client_name: 'Antigravity OOB',
+            redirect_uris: ['urn:ietf:wg:oauth:2.0:oob'],
+            token_endpoint_auth_method: 'none',
+            grant_types: ['authorization_code'],
+            response_types: ['code'],
+        });
+        expect(regRes.status).toBe(201);
+        const clientId = regRes.body.client_id as string;
+
+        const pkce = createPkcePair();
+        const authPageRes = await request(app).get('/authorize').query({
+            client_id: clientId,
+            redirect_uri: 'urn:ietf:wg:oauth:2.0:oob',
+            response_type: 'code',
+            code_challenge: pkce.challenge,
+            code_challenge_method: 'S256',
+            state: 'oob-state',
+            scope: 'oberon:read',
+        });
+        expect(authPageRes.status).toBe(200);
+        const authReqMatch = authPageRes.text.match(/name="auth_req"\s+value="([^"]+)"/);
+        expect(authReqMatch).not.toBeNull();
+
+        jest.spyOn(axios, 'post').mockResolvedValueOnce({
+            status: 200,
+            data: { statusCode: 200, data: { token: 'oberon-real-jwt' } },
+        });
+
+        const approveRes = await request(app)
+            .post('/oauth/decision')
+            .type('form')
+            .send({
+                auth_req: authReqMatch![1],
+                action: 'approve',
+                env: 'qa',
+                username: 'JAndrés',
+                password: 'test-password',
+                scopes: 'oberon:read',
+            });
+        expect(approveRes.status).toBe(200);
+        expect(approveRes.headers['content-type']).toContain('text/html');
+        const codeMatch = approveRes.text.match(/>(oba_[A-Za-z0-9_-]+)</);
+        expect(codeMatch).not.toBeNull();
+        const oobCode = codeMatch![1];
+
+        const tokenRes = await request(app).post('/token').type('form').send({
+            grant_type: 'authorization_code',
+            client_id: clientId,
+            code: oobCode,
+            code_verifier: pkce.verifier,
+            redirect_uri: 'urn:ietf:wg:oauth:2.0:oob',
+        });
+        expect(tokenRes.status).toBe(200);
+        expect((tokenRes.body.access_token as string).startsWith('obt_')).toBe(true);
     });
 });

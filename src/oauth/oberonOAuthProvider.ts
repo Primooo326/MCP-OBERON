@@ -20,7 +20,7 @@ import {
     type OberonEnvName,
 } from '../config/env.js';
 import { getLogger } from '../observability/logger.js';
-import { renderConsentPage } from './consentPage.js';
+import { renderConsentPage, renderOobCodePage } from './consentPage.js';
 import { deriveSecretKey, sealPayload, unsealPayload } from './tokenCodec.js';
 
 export const OBERON_OAUTH_SCOPES = ['oberon:read', 'oberon:write', 'oberon:admin'] as const;
@@ -83,10 +83,27 @@ function normalizeScopes(rawScopes: unknown): OberonOAuthScope[] {
     return filtered.length > 0 ? Array.from(new Set(filtered)) : ['oberon:read'];
 }
 
+function isOobRedirectUri(redirectUri: string): boolean {
+    return /^urn:ietf:wg:oauth:2\.0:oob(?::auto)?$/i.test(redirectUri.trim());
+}
+
+function formatSafeRedirectTarget(redirectUri: string): string {
+    try {
+        const parsed = new URL(redirectUri);
+        return parsed.host
+            ? `${parsed.protocol}//${parsed.host}`
+            : `${parsed.protocol}${parsed.pathname}`;
+    } catch {
+        return 'invalid-uri';
+    }
+}
+
 function setConsentSecurityHeaders(res: Response): void {
+    // No incluir form-action 'self': en Chromium (CSP3) bloquea redirecciones 302 hacia el redirect_uri
+    // del cliente OAuth (p. ej. http://127.0.0.1 o esquemas custom); redirect_uri ya se valida contra el cliente registrado.
     res.setHeader(
         'Content-Security-Policy',
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
     );
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Frame-Options', 'DENY');
@@ -178,6 +195,14 @@ export class OberonOAuthProvider implements OAuthServerProvider {
         };
 
         const authReqToken = sealPayload(AUTH_REQ_PREFIX, sealedReq, this.secretKey);
+        getLogger().info(
+            {
+                clientName: sealedReq.clientName,
+                defaultEnv,
+                redirectTarget: formatSafeRedirectTarget(sealedReq.redirectUri),
+            },
+            'Mostrando pantalla de autorización OAuth 2.1 Oberon 360'
+        );
         setConsentSecurityHeaders(res);
         res.status(200).type('text/html; charset=utf-8').send(
             renderConsentPage({
@@ -213,6 +238,15 @@ export class OberonOAuthProvider implements OAuthServerProvider {
 
         const action = String(body.action ?? 'approve').trim();
         if (action === 'deny') {
+            if (isOobRedirectUri(sealedReq.redirectUri)) {
+                setConsentSecurityHeaders(res);
+                res.status(200)
+                    .type('text/html; charset=utf-8')
+                    .send(
+                        '<p style="font-family:sans-serif;padding:24px;">Autorización cancelada en Oberon 360. Puedes cerrar esta ventana.</p>'
+                    );
+                return;
+            }
             const denyUrl = new URL(sealedReq.redirectUri);
             denyUrl.searchParams.set('error', 'access_denied');
             denyUrl.searchParams.set(
@@ -330,6 +364,32 @@ export class OberonOAuthProvider implements OAuthServerProvider {
             };
 
             const authorizationCode = sealPayload(AUTH_CODE_PREFIX, codePayload, this.secretKey);
+            const redirectTarget = formatSafeRedirectTarget(sealedReq.redirectUri);
+
+            if (isOobRedirectUri(sealedReq.redirectUri)) {
+                logger.info(
+                    {
+                        oberonEnv: resolvedEnv.env,
+                        scopes: selectedScopes,
+                        redirectTarget,
+                        oob: true,
+                    },
+                    'Autorización OAuth 2.1 aprobada por usuario en Oberon 360'
+                );
+                setConsentSecurityHeaders(res);
+                res.status(200)
+                    .type('text/html; charset=utf-8')
+                    .send(
+                        renderOobCodePage({
+                            clientName: sealedReq.clientName,
+                            code: authorizationCode,
+                            oberonEnv: resolvedEnv.env,
+                            scopes: selectedScopes,
+                        })
+                    );
+                return;
+            }
+
             const callbackUrl = new URL(sealedReq.redirectUri);
             callbackUrl.searchParams.set('code', authorizationCode);
             if (sealedReq.state) {
@@ -337,7 +397,11 @@ export class OberonOAuthProvider implements OAuthServerProvider {
             }
 
             logger.info(
-                { oberonEnv: resolvedEnv.env, scopes: selectedScopes },
+                {
+                    oberonEnv: resolvedEnv.env,
+                    scopes: selectedScopes,
+                    redirectTarget,
+                },
                 'Autorización OAuth 2.1 aprobada por usuario en Oberon 360'
             );
 
